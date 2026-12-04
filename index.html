@@ -42,7 +42,7 @@
       <output id="scanOut" for="scanOpacity">90%</output>
     </label>
     <input id="scanOpacity" type="range" min="10" max="100" step="5" value="90">
-    <p class="help">Scans of printed maps from the National Library of Scotland. They currently cover Great Britain.</p>
+    <p class="help">Scans of printed maps: USGS topographic maps for the United States, and the National Library of Scotland’s maps for Great Britain.</p>
 
     <h2 class="sub">Compare with today</h2>
     <label class="overlay-row" for="todayOpacity">
@@ -96,7 +96,10 @@
 
   <script src="lib/maplibre-gl.js"></script>
   <script src="lib/maplibre-gl-dates.js"></script>
+  <script src="lib/geotiff.js"></script>
+  <script src="lib/proj4.js"></script>
   <script src="overlays.js"></script>
+  <script src="usgs.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

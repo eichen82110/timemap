@@ -6,7 +6,7 @@
     { id: 'rail', name: 'Railways', url: 'https://www.openhistoricalmap.org/map-styles/rail/rail.json', swatch: 'repeating-linear-gradient(135deg,#eee 0 10px,#555 10px 12px,#eee 12px 22px)' },
   ];
   const TODAY_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-  const FALLBACK = { center: [-90.0676, 29.9599], zoom: 14 }; // New Orleans, richly mapped in OpenHistoricalMap
+  const FALLBACK = { center: [-74.1979, 39.9537], zoom: 13 }; // Toms River, Ocean County, New Jersey
   const MIN_YEAR = 1600;
   const now = new Date();
   const THIS_YEAR = now.getFullYear();
@@ -61,7 +61,7 @@
   if (!STYLES.some((s) => s.id === styleId)) styleId = 'historical';
   let todayLevel = store.get('today', 0);
   let scanMode = store.get('scan', 'auto'); // 'auto' (match the date), 'off', or a scan id
-  if (scanMode !== 'auto' && scanMode !== 'off' && !SCANS.some((s) => s.id === scanMode)) scanMode = 'auto';
+  if (!['auto', 'off', 'usgs'].includes(scanMode) && !SCANS.some((s) => s.id === scanMode)) scanMode = 'auto';
   let scanLevel = store.get('scanOpacity', 90);
   let shownScan = null; // the scan currently on the map
   let styleReady = false; // true between a style's load and the next style switch
@@ -153,25 +153,59 @@
       }
     });
   }
+  // USGS topographic maps of the United States: one entry in the list, many sheets on the map.
+  const USGS_ENTRY = { id: 'usgs', name: 'USGS topographic maps', area: 'United States', from: 1879, to: 2006 };
+  let usgsLoading = 0;
+  const usgs = createUSGS(map, {
+    onStatus({ loading, failed }) {
+      usgsLoading = loading;
+      if (failed) toast(failed === 1 ? 'One USGS map sheet couldn’t be drawn.' : `${failed} USGS map sheets couldn’t be drawn.`);
+      renderScans();
+    },
+  });
+  let usgsPlan = null; // the USGS sheets currently chosen
+
+  // Wait a moment before choosing scans: a shared link moves the map and then sets the
+  // date, and the play button changes the year several times a second.
+  let scanTimer = 0;
+  function scheduleScan() { clearTimeout(scanTimer); scanTimer = setTimeout(updateScan, 80); }
   let scanToken = 0;
   async function updateScan() {
     if (!styleReady) return;
     const token = ++scanToken;
-    const here = await scansHere();
+    const year = yearOf(date);
+    const [nls, usgsAny, usgsYears] = await Promise.all([scansHere(), usgs.plan(year, false), usgs.yearsAt()]);
     if (token !== scanToken || !styleReady) return; // the map moved or restyled meanwhile
-    lastHere = here;
-    let want = null;
-    if (scanMode === 'auto') want = pickScan(here, yearOf(date));
-    else if (scanMode !== 'off') want = here.find((s) => s.id === scanMode) || null;
-    if (shownScan && shownScan !== want) removeScan(shownScan);
-    if (want) addScan(want);
+    lastHere = usgsAny ? [...nls, USGS_ENTRY] : nls;
+    renderEras([...new Set([...usgsYears, ...nls.map((s) => s.from)])].sort((a, b) => a - b));
+    let want = null, plan = null;
+    if (scanMode === 'auto') {
+      want = pickScan(nls, year);
+      if (!want && usgsAny) { plan = await usgs.plan(year, true); if (plan) want = USGS_ENTRY; }
+    } else if (scanMode === 'usgs') {
+      plan = usgsAny; if (plan) want = USGS_ENTRY;
+    } else if (scanMode !== 'off') want = nls.find((s) => s.id === scanMode) || null;
+    if (token !== scanToken || !styleReady) return;
+    if (shownScan && shownScan !== want && shownScan !== USGS_ENTRY) removeScan(shownScan);
+    if (want !== USGS_ENTRY) usgs.clear();
+    if (want && want !== USGS_ENTRY) addScan(want);
     shownScan = want;
-    renderScans(here);
+    usgsPlan = plan;
+    renderScans();
+    if (plan) usgs.show(plan);
   }
   const yrs = (s) => (s.from === s.to ? String(s.from) : `${s.from}–${s.to}`);
+  function shownLabel() {
+    if (!shownScan) return '';
+    if (shownScan === USGS_ENTRY && usgsPlan) {
+      const c = usgsPlan.center;
+      return `${c.year} USGS map: ${c.name} (1:${c.scale.toLocaleString('en-US')})`;
+    }
+    return `${shownScan.name}, ${yrs(shownScan)}`;
+  }
   function renderScans(here = lastHere) {
     const opt = (val, label, sub) => `<button type="button" class="scan-opt" role="radio" data-v="${esc(val)}" aria-checked="${scanMode === val}"><span>${label}</span><small>${sub}</small></button>`;
-    const autoSub = scanMode === 'auto' ? (shownScan ? `Showing ${esc(shownScan.name)}, <span class="yrs">${yrs(shownScan)}</span>` : 'None near this date here') : 'Picks the scan closest to your date';
+    const autoSub = scanMode === 'auto' ? (shownScan ? `Showing ${esc(shownLabel())}` : 'None near this date here') : 'Picks the scan closest to your date';
     scanList.innerHTML = opt('auto', 'Match the date', autoSub) + opt('off', 'Off', 'Only the OpenHistoricalMap layers') +
       (here.length
         ? here.slice().sort((a, b) => a.from - b.from).map((s) => opt(s.id, esc(s.name), `${esc(s.area)}, <span class="yrs">${yrs(s)}</span>`)).join('')
@@ -181,8 +215,9 @@
     scanOpacity.style.setProperty('--p', ((scanLevel - 10) / 90) * 100 + '%');
     scanNote.hidden = !shownScan;
     if (shownScan) {
-      scanNote.textContent = `Scan: ${shownScan.name}, ${yrs(shownScan)}`;
-      scanNote.setAttribute('aria-label', `Showing scanned map: ${shownScan.name}, ${yrs(shownScan)}. Change scanned map`);
+      const label = usgsLoading && shownScan === USGS_ENTRY ? 'Loading USGS map…' : (shownScan === USGS_ENTRY ? '' : 'Scan: ') + shownLabel();
+      scanNote.textContent = label;
+      scanNote.setAttribute('aria-label', `${label}. Change scanned map`);
     }
   }
   scanList.addEventListener('click', (e) => {
@@ -191,17 +226,21 @@
   });
   scanOpacity.addEventListener('input', () => {
     scanLevel = +scanOpacity.value; store.set('scanOpacity', scanLevel);
-    if (shownScan) for (const id of scanLayerIds(shownScan)) if (map.getLayer(id)) map.setPaintProperty(id, 'raster-opacity', scanLevel / 100);
+    if (shownScan && shownScan !== USGS_ENTRY) for (const id of scanLayerIds(shownScan)) if (map.getLayer(id)) map.setPaintProperty(id, 'raster-opacity', scanLevel / 100);
+    usgs.setOpacity(scanLevel / 100);
     renderScans();
   });
+  usgs.setOpacity(scanLevel / 100);
   scanNote.addEventListener('click', () => toggleLayers(true));
-  map.on('moveend', updateScan);
+  // Padding changes (the time sheet resizing) also fire moveend; they don't change the place.
+  map.on('moveend', (e) => { if (!e.fromPadding) scheduleScan(); });
 
   map.on('style.load', () => {
     ohmDates.constrainStyleToDateRange(map); // the style arrives fresh, so constrain every layer once
     applyTime();
     addTodayOverlay();
     shownScan = null; // a new style has no scan layers yet
+    usgs.restore();
     styleReady = true;
     updateScan();
   });
@@ -227,12 +266,12 @@
     wholeYear.hidden = !isDay;
     const diff = THIS_YEAR - y;
     ago.textContent = diff === 0 ? 'This year' : diff === 1 ? 'Last year' : diff > 0 ? `${diff.toLocaleString()} years ago` : 'In the future';
-    for (const b of eras.children) b.setAttribute('aria-pressed', String(+b.dataset.y === y && !isDay));
+    for (const b of eras.querySelectorAll('button')) b.setAttribute('aria-pressed', String(+b.dataset.y === y && !isDay));
   }
   function setDate(d, { save = true } = {}) {
     date = d;
     render();
-    if (styleReady) { applyTime(); updateScan(); }
+    if (styleReady) { applyTime(); scheduleScan(); }
     if (save) { setHashParam('date', date); store.set('date', date); }
   }
   function setYear(y) {
@@ -242,8 +281,21 @@
     setDate(String(y));
   }
 
-  eras.innerHTML = ERAS.map((y) => `<button type="button" data-y="${y}" aria-pressed="false">${y}</button>`).join('') +
-    `<button type="button" data-y="${THIS_YEAR}" aria-pressed="false">Today</button>`;
+  // The chips show the years that have scanned maps under the map's centre, when there are
+  // any (so you can jump straight to them), and a general list of dates otherwise.
+  let erasKey = '';
+  function renderEras(mapYears = []) {
+    const list = mapYears.length ? mapYears.slice(-24) : ERAS;
+    const key = (mapYears.length ? 'maps:' : 'eras:') + list.join();
+    if (key === erasKey) return;
+    erasKey = key;
+    eras.setAttribute('aria-label', mapYears.length ? 'Years with old maps here' : 'Jump to a year');
+    eras.innerHTML = (mapYears.length ? '<span class="eras-label" aria-hidden="true">Maps from</span>' : '') +
+      list.map((y) => `<button type="button" data-y="${y}" aria-pressed="false">${y}</button>`).join('') +
+      `<button type="button" data-y="${THIS_YEAR}" aria-pressed="false">Today</button>`;
+    render();
+  }
+  renderEras();
   eras.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { stopPlay(); setYear(b.dataset.y); } });
 
   function drawTicks() {
@@ -365,7 +417,9 @@
     searchAbort?.abort(); searchAbort = new AbortController();
     results.hidden = false; results.innerHTML = '<li class="empty">Searching…</li>';
     try {
-      const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&q=' + encodeURIComponent(text);
+      const b = map.getBounds(); // prefer (but don't require) places in view
+      const box = [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()].map((v) => v.toFixed(4)).join(',');
+      const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&viewbox=' + box + '&q=' + encodeURIComponent(text);
       const res = await fetch(url, { signal: searchAbort.signal, headers: { 'Accept-Language': navigator.language } });
       const list = await res.json();
       if (!list.length) { results.innerHTML = '<li class="empty">No places found.</li>'; return; }
@@ -394,10 +448,13 @@
   });
 
   // ---------- Layout: keep the map centred above the time sheet ----------
+  let sheetH = 0;
   const sheetObserver = new ResizeObserver(() => {
     const h = sheet.offsetHeight + 16;
+    if (Math.abs(h - sheetH) < 2) return;
+    sheetH = h;
     document.documentElement.style.setProperty('--sheet-h', h + 'px');
-    map.setPadding({ top: 0, left: 0, right: 0, bottom: h });
+    map.setPadding({ top: 0, left: 0, right: 0, bottom: h }, { fromPadding: true });
   });
   sheetObserver.observe(sheet);
 

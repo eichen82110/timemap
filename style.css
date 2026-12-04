@@ -186,6 +186,7 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border-radius: 
   flex: none; scroll-snap-align: start; border: 0; background: var(--chip);
   border-radius: 16px; min-height: 36px; padding: 0 14px; font-size: 14px; white-space: nowrap;
 }
+.eras-label { flex: none; align-self: center; font-size: 13px; color: var(--muted); padding-right: 2px; white-space: nowrap; }
 .eras button[aria-pressed=true] { background: var(--ink); color: var(--solid); }
 
 /* Toast and popups */
