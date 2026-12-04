@@ -16,7 +16,11 @@ Location only works on `https://` or `localhost`. To test location on your phone
 
 ## What it does
 
-- **Your location**: on first open it asks for your location and centres the map there, with a blue dot that follows you. The arrow button re-centres. If location is off, it opens on Toms River, Ocean County, New Jersey.
+- **Your location**: a blue dot, as in Apple Maps, shows where you are whenever the browser shares your location, even when a link opens the map somewhere else.
+  - A halo around the dot shows how precise the position is, and a beam shows your direction while you're moving. The dot turns grey when the position is out of date.
+  - Opened without a place in its link, the app centres on you.
+  - The arrow button centres the map on you and keeps you in the middle as you move. Pinch and scroll zoom keep you centred; dragging the map, searching or opening a link stops following.
+  - If location is off, the app opens on Toms River, Ocean County, New Jersey.
 - **Time sheet**: shows the year in large type. Change it with the slider (1600 to today), the ‹ › buttons, the year chips, or by typing a year. Tap the calendar to pick an exact day.
 - **Year chips** list the years that have old maps or aerial photos under the centre of the map, so you can jump straight to them. In Toms River that's the USGS maps of 1888, 1893, 1898, 1919, 1941, 1948, 1953, 1989 and 1995, plus the aerial photo years. Where there are none, they show general dates.
 - **Play**: steps forward through time so you can watch a place grow.
@@ -24,7 +28,8 @@ Location only works on `https://` or `localhost`. To test location on your phone
 - **Map styles**: Vintage, Clean and Railways.
 - **Old maps and photos**: real printed maps and aerial photos laid over the map: the United States (USGS topographic maps, 1880s–2006), New Jersey (aerial photos, 1930s–2017) and Great Britain (National Library of Scotland). "Match the date" picks whichever is closest to the year you chose, and shows nothing for the current year; you can also pick a source by hand and set its strength. See below.
 - **Today’s map on top**: fades in a modern OpenStreetMap layer so you can compare then and now.
-- **Search** for any place (places in view come first), and **share** a link that opens at the same place and date (`#map=zoom/lat/lng&date=1900`).
+- **Search** for any place (places in view come first). The place you pick gets a red pin with its name, until you clear the search box.
+- **Share** a link that opens at the same place and date (`#map=zoom/lat/lng&date=1900`).
 - Keyboard: `[` and `]` step back and forward one year.
 
 ## Where the history comes from

@@ -80,13 +80,6 @@
   window.timeMap = map; // handy for debugging in the console
   map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: true }), 'top-right');
   map.addControl(new maplibregl.ScaleControl({ unit: navigator.language === 'en-US' ? 'imperial' : 'metric' }), 'bottom-left');
-  const geo = new maplibregl.GeolocateControl({
-    positionOptions: { enableHighAccuracy: true },
-    trackUserLocation: true,
-    showAccuracyCircle: true,
-    fitBoundsOptions: { maxZoom: 15.5 },
-  });
-  map.addControl(geo, 'top-right'); // hidden by CSS; driven by our own locate button
 
   // Re-apply the time filter whenever a style finishes loading (first load and every style switch).
   function applyTime() {
@@ -404,19 +397,109 @@
   map.on('mousedown', () => toggleLayers(false));
   map.on('touchstart', () => toggleLayers(false));
 
-  // ---------- Location ----------
+  // ---------- Your location ----------
+  // A blue dot as in Apple Maps, always on the map once the browser shares your position:
+  // a halo shows how precise the position is, and a beam shows your direction while you move.
+  // The arrow button centres the map on you and keeps it there until you drag the map.
   const locateBtn = $('locateBtn');
+  const canLocate = window.isSecureContext && 'geolocation' in navigator;
+  const meEl = document.createElement('div');
+  meEl.className = 'me';
+  meEl.innerHTML = '<div class="me-beam"></div><div class="me-dot"></div>';
+  const accEl = document.createElement('div');
+  accEl.className = 'me-acc';
+  const meMarker = new maplibregl.Marker({ element: meEl, rotationAlignment: 'map', pitchAlignment: 'viewport' });
+  const accMarker = new maplibregl.Marker({ element: accEl, rotationAlignment: 'map', pitchAlignment: 'map' });
+  let me = null; // last position: { lng, lat, accuracy, heading }
+  let watchId = null;
+  let follow = false; // keep the map centred on you
+  let centreNext = false; // centre the map when the next position arrives
+  let zoomInNext = false; // ... and zoom in to it
+  let asked = false; // the user pressed the button, so report problems
+
+  function setFollow(on) {
+    if (on !== follow) {
+      // while following, pinch and scroll zoom around you rather than around the fingers or pointer
+      const around = on ? { around: 'center' } : undefined;
+      map.scrollZoom.disable(); map.scrollZoom.enable(around);
+      map.touchZoomRotate.enable(around);
+    }
+    follow = on;
+    locateBtn.setAttribute('aria-pressed', String(on));
+  }
+  function setWaiting(on, zoomIn = false) {
+    centreNext = on;
+    zoomInNext = on && zoomIn;
+    locateBtn.classList.toggle('busy', on);
+  }
+  function sizeAccuracy() {
+    if (!me) return;
+    const metresPerPx = (40075016.686 * Math.cos((me.lat * Math.PI) / 180)) / (512 * 2 ** map.getZoom());
+    const d = (2 * me.accuracy) / metresPerPx;
+    accEl.hidden = d < 30 || d > 6000; // hidden when the dot covers it, or when it fills the screen
+    accEl.style.width = accEl.style.height = Math.min(d, 6000) + 'px';
+  }
+  map.on('zoom', sizeAccuracy);
+  function goToMe(zoomIn) {
+    const at = new maplibregl.LngLat(me.lng, me.lat);
+    if (zoomIn) map.fitBounds(maplibregl.LngLatBounds.fromLngLat(at, Math.max(me.accuracy, 60)), { maxZoom: 15.5, duration: 1400 });
+    else if (map.getBounds().contains(at)) map.easeTo({ center: at, duration: 600 });
+    else map.flyTo({ center: at, zoom: map.getZoom() }); // far away: fly out and back in
+  }
+  function onPosition(pos) {
+    const c = pos.coords;
+    const first = !me;
+    const moving = c.speed == null || c.speed >= 0.5; // a heading means something only while moving
+    me = { lng: c.longitude, lat: c.latitude, accuracy: c.accuracy || 0, heading: Number.isFinite(c.heading) && c.heading >= 0 && moving ? c.heading : null };
+    meMarker.setLngLat([me.lng, me.lat]);
+    accMarker.setLngLat([me.lng, me.lat]);
+    if (first) { accMarker.addTo(map); meMarker.addTo(map); }
+    meEl.classList.remove('stale');
+    meEl.classList.toggle('heading', me.heading !== null);
+    if (me.heading !== null) meMarker.setRotation(me.heading);
+    sizeAccuracy();
+    if (centreNext) {
+      const zoomIn = zoomInNext || map.getZoom() < 13;
+      setWaiting(false);
+      setFollow(true);
+      goToMe(zoomIn);
+    } else if (follow && !map.isMoving()) { // (mid-flight or mid-pinch, the next position will do)
+      const p = map.project([me.lng, me.lat]), mid = map.project(map.getCenter());
+      if (Math.hypot(p.x - mid.x, p.y - mid.y) > 3) goToMe(false);
+    }
+  }
+  function onPositionError(err) {
+    if (err.code === 1) { // permission denied: stop, and take the dot away
+      stopWatch();
+      me = null;
+      meMarker.remove(); accMarker.remove();
+      setFollow(false);
+      if (centreNext && asked) toast('Location is turned off for this site.');
+      setWaiting(false);
+    } else { // no position right now; the watch carries on
+      if (me) meEl.classList.add('stale'); // grey until a fresh position
+      if (centreNext && asked) { toast('Couldn’t find your location.'); setWaiting(false); }
+    }
+  }
+  function startWatch() {
+    if (watchId === null) watchId = navigator.geolocation.watchPosition(onPosition, onPositionError, { enableHighAccuracy: true, maximumAge: 5000 });
+  }
+  function stopWatch() {
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+  }
   locateBtn.addEventListener('click', () => {
-    if (!window.isSecureContext) return toast('Location needs https:// or localhost.');
-    locateBtn.classList.add('busy');
-    geo.trigger();
+    if (!canLocate) return toast('Location needs https:// or localhost.');
+    asked = true;
+    if (me && watchId !== null) { setFollow(true); goToMe(map.getZoom() < 13); return; }
+    setWaiting(true);
+    startWatch(); // also asks again if permission was refused before
   });
-  geo.on('geolocate', () => { locateBtn.classList.remove('busy'); locateBtn.setAttribute('aria-pressed', 'true'); });
-  geo.on('trackuserlocationend', () => locateBtn.setAttribute('aria-pressed', 'false'));
-  geo.on('error', (e) => {
-    locateBtn.classList.remove('busy');
-    toast(e.code === 1 ? 'Location is turned off for this site.' : 'Couldn’t find your location.');
-  });
+  // Dragging the map, choosing a search result or opening a link stops following you (and
+  // cancels a pending jump to you). Zooming, turning and tilting don't.
+  function stopFollowing() { setFollow(false); setWaiting(false); }
+  map.on('dragstart', stopFollowing);
+  addEventListener('hashchange', stopFollowing); // the app's own link updates don't fire this
 
   // ---------- Feature details on tap ----------
   const popup = new maplibregl.Popup({ maxWidth: '280px', offset: 8 });
@@ -440,6 +523,11 @@
   // ---------- Search (OpenStreetMap Nominatim) ----------
   const form = $('search'), q = $('q'), results = $('results');
   let searchAbort;
+  // A pin on the place you picked, with its name; it goes when the search box is cleared
+  const pinEl = document.createElement('div');
+  pinEl.className = 'pin';
+  pinEl.innerHTML = '<svg viewBox="0 0 30 40" aria-hidden="true"><path d="M15 38.5S27.5 24.5 27.5 14a12.5 12.5 0 0 0-25 0C2.5 24.5 15 38.5 15 38.5z"/><circle cx="15" cy="14" r="4.6"/></svg><span class="pin-label"></span>';
+  const pin = new maplibregl.Marker({ element: pinEl, anchor: 'bottom' });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const text = q.value.trim();
@@ -461,14 +549,19 @@
         const b = ev.target.closest('button'); if (!b) return;
         const r = list[+b.dataset.i];
         const bb = r.boundingbox.map(Number); // [south, north, west, east]
+        stopFollowing();
         map.fitBounds([[bb[2], bb[0]], [bb[3], bb[1]]], { maxZoom: 16, duration: 1600 });
-        results.hidden = true; q.value = b.querySelector('b').textContent; q.blur();
+        const name = b.querySelector('b').textContent;
+        pinEl.querySelector('.pin-label').textContent = name;
+        pinEl.setAttribute('title', r.display_name);
+        pin.setLngLat([+r.lon, +r.lat]).addTo(map);
+        results.hidden = true; q.value = name; q.blur();
       };
     } catch (err) {
       if (err.name !== 'AbortError') results.innerHTML = '<li class="empty">Search isn’t available right now.</li>';
     }
   });
-  q.addEventListener('input', () => { if (!q.value) results.hidden = true; });
+  q.addEventListener('input', () => { if (!q.value) { results.hidden = true; pin.remove(); } });
   document.addEventListener('pointerdown', (e) => { if (!form.contains(e.target)) results.hidden = true; });
 
   // ---------- Share ----------
@@ -498,8 +591,9 @@
   renderToday();
   renderScans();
   setHashParam('date', date);
-  // Open on the user's location unless the link already points somewhere
-  if (!hasView && window.isSecureContext && 'geolocation' in navigator) {
-    map.once('load', () => { locateBtn.classList.add('busy'); geo.trigger(); });
+  // Show the user's location from the start; open on it unless the link already points somewhere
+  if (canLocate) {
+    if (!hasView) setWaiting(true, true);
+    startWatch();
   }
 }

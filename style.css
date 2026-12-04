@@ -84,6 +84,7 @@ a { color: var(--accent); }
 .tool { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; padding: 0; }
 .tool:hover { background: var(--solid); }
 .tool[aria-pressed=true], .tool[aria-expanded=true] { color: var(--accent); }
+#locateBtn[aria-pressed=true] svg { fill: currentColor; } /* filled arrow while following you */
 .tool.busy svg { animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
 
@@ -202,12 +203,34 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border-radius: 
 .pop b { display: block; font-size: 16px; padding-right: 20px; }
 .pop .kind { color: var(--muted); font-size: 13px; }
 .pop .life { margin-top: 6px; font-variant-numeric: tabular-nums; }
-.maplibregl-ctrl-group:has(.maplibregl-ctrl-geolocate) { display: none; }
 .maplibregl-ctrl-top-right { top: calc(max(12px, env(safe-area-inset-top, 0px)) + 168px); right: max(2px, env(safe-area-inset-right, 0px)); }
 .maplibregl-ctrl-top-right .maplibregl-ctrl-group { border-radius: 14px; background: var(--paper); }
 .maplibregl-ctrl-top-right .maplibregl-ctrl-group button { width: 48px; height: 48px; }
 @media (max-width: 900px) { .maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right { bottom: var(--sheet-h, 0px); } }
-.maplibregl-user-location-dot, .maplibregl-user-location-dot::before { background-color: #1a73e8; }
+
+/* Your location: blue dot with a white ring and a slow pulse, a halo for its precision,
+   and a beam for your direction while moving. Grey when the position is out of date. */
+.me { width: 22px; height: 22px; pointer-events: none; }
+.me-dot { position: absolute; inset: 0; border-radius: 50%; background: #1a73e8; border: 3px solid #fff; box-shadow: 0 1px 5px rgba(0, 0, 0, .35); }
+.me-dot::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid #1a73e8; opacity: 0; animation: me-pulse 2.6s ease-out infinite; }
+@keyframes me-pulse { 0% { transform: scale(1); opacity: .7; } 70%, 100% { transform: scale(2.4); opacity: 0; } }
+.me-beam { display: none; position: absolute; left: 50%; bottom: 50%; width: 64px; height: 58px; margin-left: -32px;
+  background: radial-gradient(ellipse 50% 100% at 50% 100%, rgba(26, 115, 232, .55), rgba(26, 115, 232, 0));
+  clip-path: polygon(50% 100%, 6% 0, 94% 0); }
+.me.heading .me-beam { display: block; }
+.me.stale .me-dot { background: #8b9099; }
+.me.stale .me-dot::after { animation: none; }
+.me-acc { border-radius: 50%; background: rgba(26, 115, 232, .17); border: 1px solid rgba(26, 115, 232, .45); pointer-events: none; }
+.me-acc[hidden] { display: none; }
+
+/* A searched place: a map-red pin with its name underneath */
+.pin { width: 30px; height: 40px; cursor: default; }
+.pin svg { display: block; width: 30px; height: 40px; stroke: none; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .3)); }
+.pin path { fill: #a3341f; stroke: #fff; stroke-width: 1.5; }
+.pin circle { fill: #fff; }
+.pin-label { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 2px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 600 13px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif; color: var(--ink);
+  text-shadow: 0 0 2px var(--solid), 0 0 2px var(--solid), 0 0 3px var(--solid), 0 0 4px var(--solid); }
 
 @media (max-width: 600px) {
   .sheet { left: 0; right: 0; transform: none; width: auto; bottom: 0; border-radius: 22px 22px 0 0; border-width: 1px 0 0; padding-bottom: max(14px, env(safe-area-inset-bottom, 0px)); }
@@ -216,4 +239,4 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border-radius: 
   .when { grid-template-areas: "year year" "ago step"; row-gap: 6px; }
   .layers { right: 12px; left: 12px; width: auto; top: calc(max(12px, env(safe-area-inset-top, 0px)) + 60px); }
 }
-@media (prefers-reduced-motion: reduce) { .tool.busy svg { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .tool.busy svg, .me-dot::after { animation: none; } }
