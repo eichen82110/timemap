@@ -35,6 +35,16 @@
   <section id="layers" class="panel layers" hidden aria-label="Map style">
     <h2>Map style</h2>
     <div id="styleList" class="style-list" role="radiogroup" aria-label="Map style"></div>
+    <h2 class="sub">Scanned old maps</h2>
+    <div id="scanList" class="scan-list" role="radiogroup" aria-label="Scanned old map"></div>
+    <label class="overlay-row" for="scanOpacity">
+      <span>Scan strength</span>
+      <output id="scanOut" for="scanOpacity">90%</output>
+    </label>
+    <input id="scanOpacity" type="range" min="10" max="100" step="5" value="90">
+    <p class="help">Scans of printed maps from the National Library of Scotland. They currently cover Great Britain.</p>
+
+    <h2 class="sub">Compare with today</h2>
     <label class="overlay-row" for="todayOpacity">
       <span>Today’s map on top</span>
       <output id="todayOut" for="todayOpacity">Off</output>
@@ -59,7 +69,7 @@
         </span>
         <button id="wholeYear" class="clear-date" type="button" hidden>Whole year</button>
       </div>
-      <p id="ago" class="ago">126 years ago</p>
+      <p class="ago"><span id="ago">126 years ago</span><button id="scanNote" class="scan-note" type="button" hidden></button></p>
       <div class="step">
         <button id="back" class="round" type="button" aria-label="One year earlier">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg>
@@ -86,6 +96,7 @@
 
   <script src="lib/maplibre-gl.js"></script>
   <script src="lib/maplibre-gl-dates.js"></script>
+  <script src="overlays.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

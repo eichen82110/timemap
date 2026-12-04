@@ -60,6 +60,11 @@
   let styleId = store.get('style', 'historical');
   if (!STYLES.some((s) => s.id === styleId)) styleId = 'historical';
   let todayLevel = store.get('today', 0);
+  let scanMode = store.get('scan', 'auto'); // 'auto' (match the date), 'off', or a scan id
+  if (scanMode !== 'auto' && scanMode !== 'off' && !SCANS.some((s) => s.id === scanMode)) scanMode = 'auto';
+  let scanLevel = store.get('scanOpacity', 90);
+  let shownScan = null; // the scan currently on the map
+  let styleReady = false; // true between a style's load and the next style switch
 
   // ---------- Map ----------
   const hasView = hashParams().has('map');
@@ -101,10 +106,104 @@
       map.addLayer({ id: 'today', type: 'raster', source: 'today', paint: { 'raster-opacity': todayLevel / 100, 'raster-fade-duration': 0 }, layout: { visibility: todayLevel ? 'visible' : 'none' } });
     }
   }
+
+  // ---------- Scanned historical maps ----------
+  const scanList = $('scanList'), scanNote = $('scanNote'), scanOpacity = $('scanOpacity'), scanOut = $('scanOut');
+  // A scan "covers" the view if it has a real tile under the centre of the map. Coverage
+  // areas aren't rectangles (England-only series stop at the border), so we ask for the
+  // zoom-10 tile there and remember the answer.
+  const coverCache = new Map();
+  function tileAt(lng, lat, z) {
+    const n = 2 ** z, r = (lat * Math.PI) / 180;
+    return [Math.floor(((lng + 180) / 360) * n), Math.floor(((1 - Math.asinh(Math.tan(r)) / Math.PI) / 2) * n)];
+  }
+  function covers(scan, lng, lat) {
+    const checks = scan.tiles
+      .filter(({ bounds: b }) => lng >= b[0] && lng <= b[2] && lat >= b[1] && lat <= b[3])
+      .map((t) => {
+        const z = Math.min(10, t.maxzoom || scan.maxzoom);
+        const [x, y] = tileAt(lng, lat, z);
+        const url = t.url.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+        if (!coverCache.has(url)) coverCache.set(url, fetch(url).then((r) => r.ok, () => false));
+        return coverCache.get(url);
+      });
+    return Promise.all(checks).then((r) => r.some(Boolean));
+  }
+  let lastHere = [];
+  async function scansHere() {
+    const { lng, lat } = map.getCenter();
+    const ok = await Promise.all(SCANS.map((s) => covers(s, lng, lat)));
+    return SCANS.filter((_, i) => ok[i]);
+  }
+  function scanLayerIds(s) { return s.tiles.map((_, i) => `scan-${s.id}-${i}`); }
+  function removeScan(s) {
+    for (const id of scanLayerIds(s)) {
+      if (map.getLayer(id)) map.removeLayer(id);
+      if (map.getSource(id)) map.removeSource(id);
+    }
+  }
+  function addScan(s) {
+    s.tiles.forEach((t, i) => {
+      const id = `scan-${s.id}-${i}`;
+      if (!map.getSource(id)) {
+        map.addSource(id, { type: 'raster', tiles: [t.url], tileSize: 256, bounds: t.bounds, minzoom: s.minzoom, maxzoom: s.maxzoom, attribution: s.credit });
+      }
+      if (!map.getLayer(id)) {
+        map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': scanLevel / 100 } }, map.getLayer('today') ? 'today' : undefined);
+      }
+    });
+  }
+  let scanToken = 0;
+  async function updateScan() {
+    if (!styleReady) return;
+    const token = ++scanToken;
+    const here = await scansHere();
+    if (token !== scanToken || !styleReady) return; // the map moved or restyled meanwhile
+    lastHere = here;
+    let want = null;
+    if (scanMode === 'auto') want = pickScan(here, yearOf(date));
+    else if (scanMode !== 'off') want = here.find((s) => s.id === scanMode) || null;
+    if (shownScan && shownScan !== want) removeScan(shownScan);
+    if (want) addScan(want);
+    shownScan = want;
+    renderScans(here);
+  }
+  const yrs = (s) => (s.from === s.to ? String(s.from) : `${s.from}–${s.to}`);
+  function renderScans(here = lastHere) {
+    const opt = (val, label, sub) => `<button type="button" class="scan-opt" role="radio" data-v="${esc(val)}" aria-checked="${scanMode === val}"><span>${label}</span><small>${sub}</small></button>`;
+    const autoSub = scanMode === 'auto' ? (shownScan ? `Showing ${esc(shownScan.name)}, <span class="yrs">${yrs(shownScan)}</span>` : 'None near this date here') : 'Picks the scan closest to your date';
+    scanList.innerHTML = opt('auto', 'Match the date', autoSub) + opt('off', 'Off', 'Only the OpenHistoricalMap layers') +
+      (here.length
+        ? here.slice().sort((a, b) => a.from - b.from).map((s) => opt(s.id, esc(s.name), `${esc(s.area)}, <span class="yrs">${yrs(s)}</span>`)).join('')
+        : '<p class="scan-empty">No scans cover this view yet.</p>');
+    scanOpacity.value = scanLevel;
+    scanOut.textContent = scanLevel + '%';
+    scanOpacity.style.setProperty('--p', ((scanLevel - 10) / 90) * 100 + '%');
+    scanNote.hidden = !shownScan;
+    if (shownScan) {
+      scanNote.textContent = `Scan: ${shownScan.name}, ${yrs(shownScan)}`;
+      scanNote.setAttribute('aria-label', `Showing scanned map: ${shownScan.name}, ${yrs(shownScan)}. Change scanned map`);
+    }
+  }
+  scanList.addEventListener('click', (e) => {
+    const b = e.target.closest('.scan-opt'); if (!b) return;
+    scanMode = b.dataset.v; store.set('scan', scanMode); updateScan();
+  });
+  scanOpacity.addEventListener('input', () => {
+    scanLevel = +scanOpacity.value; store.set('scanOpacity', scanLevel);
+    if (shownScan) for (const id of scanLayerIds(shownScan)) if (map.getLayer(id)) map.setPaintProperty(id, 'raster-opacity', scanLevel / 100);
+    renderScans();
+  });
+  scanNote.addEventListener('click', () => toggleLayers(true));
+  map.on('moveend', updateScan);
+
   map.on('style.load', () => {
     ohmDates.constrainStyleToDateRange(map); // the style arrives fresh, so constrain every layer once
     applyTime();
     addTodayOverlay();
+    shownScan = null; // a new style has no scan layers yet
+    styleReady = true;
+    updateScan();
   });
   map.on('error', (e) => {
     const msg = String(e?.error?.message || '');
@@ -133,7 +232,7 @@
   function setDate(d, { save = true } = {}) {
     date = d;
     render();
-    if (map.isStyleLoaded() || map.getStyle()) { try { applyTime(); } catch {} }
+    if (styleReady) { applyTime(); updateScan(); }
     if (save) { setHashParam('date', date); store.set('date', date); }
   }
   function setYear(y) {
@@ -198,6 +297,7 @@
   function markStyle() { for (const b of styleList.children) b.setAttribute('aria-checked', String(b.dataset.id === styleId)); }
   function setStyle(id) {
     styleId = id; store.set('style', id); markStyle();
+    styleReady = false;
     map.setStyle(STYLES.find((s) => s.id === id).url, { diff: false });
   }
   styleList.addEventListener('click', (e) => { const b = e.target.closest('.style-opt'); if (b && b.dataset.id !== styleId) setStyle(b.dataset.id); });
@@ -309,6 +409,7 @@
   // ---------- Start ----------
   render();
   renderToday();
+  renderScans();
   setHashParam('date', date);
   // Open on the user's location unless the link already points somewhere
   if (!hasView && window.isSecureContext && 'geolocation' in navigator) {
