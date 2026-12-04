@@ -192,38 +192,52 @@
       return out;
     }
 
+    // Which scales to use at a zoom. Scales in one group compete on year (the closest edition
+    // wins, the first scale on a tie); a later group is used only when an earlier one has nothing.
+    const groupsAt = (z) =>
+      z >= 13 ? [['fine', 'mid'], ['coarse']] : z >= 10.5 ? [['mid', 'fine'], ['coarse']] : z >= 8 ? [['coarse'], ['mid']] : [['coarse']];
+
     // Choose sheets for this view and year. strict: only within SLACK years of the date.
     async function plan(year, strict) {
-      const z = map.getZoom();
       const all = await mapsInView();
       if (!all || !all.length) return null;
-      const c = map.getCenter();
-      const order = z >= 13 ? ['fine', 'mid', 'coarse'] : z >= 10.5 ? ['mid', 'fine', 'coarse'] : z >= 8 ? ['coarse', 'mid'] : ['coarse'];
       const gap = (m) => Math.abs(m.year - year);
-      for (const tier of order) {
-        const sheets = new Map();
-        for (const m of all) {
-          if (m.tier !== tier || (strict && gap(m) > SLACK)) continue;
-          const fp = [m.w, m.s, m.e, m.n].map((v) => v.toFixed(3)).join();
-          const best = sheets.get(fp);
-          // closest year wins; on a tie, the edition from before the date
-          if (!best || gap(m) < gap(best) || (gap(m) === gap(best) && m.year <= year && best.year > year)) sheets.set(fp, m);
+      for (const group of groupsAt(map.getZoom())) {
+        let best = null;
+        for (const tier of group) {
+          const p = planTier(all, tier, year, strict);
+          if (p && (!best || gap(p.center) < gap(best.center))) best = p;
         }
-        const list = [...sheets.values()];
-        const center = list.find((m) => c.lng >= m.w && c.lng <= m.e && c.lat >= m.s && c.lat <= m.n);
-        if (!center) continue;
-        const dist = (m) => Math.hypot((m.w + m.e) / 2 - c.lng, (m.s + m.n) / 2 - c.lat);
-        list.sort((a, b) => dist(a) - dist(b));
-        return { tier, center, sheets: list.slice(0, MAX_SHEETS[tier]) };
+        if (best) return best;
       }
       return null;
     }
+    // The best edition of each sheet at one scale, if one covers the centre of the map
+    function planTier(all, tier, year, strict) {
+      const c = map.getCenter();
+      const gap = (m) => Math.abs(m.year - year);
+      const sheets = new Map();
+      for (const m of all) {
+        if (m.tier !== tier || (strict && gap(m) > SLACK)) continue;
+        const fp = [m.w, m.s, m.e, m.n].map((v) => v.toFixed(3)).join();
+        const best = sheets.get(fp);
+        // closest year wins; on a tie, the edition from before the date
+        if (!best || gap(m) < gap(best) || (gap(m) === gap(best) && m.year <= year && best.year > year)) sheets.set(fp, m);
+      }
+      const list = [...sheets.values()];
+      const center = list.find((m) => c.lng >= m.w && c.lng <= m.e && c.lat >= m.s && c.lat <= m.n);
+      if (!center) return null;
+      const dist = (m) => Math.hypot((m.w + m.e) / 2 - c.lng, (m.s + m.n) / 2 - c.lat);
+      list.sort((a, b) => dist(a) - dist(b));
+      return { tier, center, sheets: list.slice(0, MAX_SHEETS[tier]) };
+    }
 
-    // Every edition year with a USGS sheet under the map's centre (any scale)
+    // Edition years under the map's centre, at the scales this zoom uses first
     async function yearsAt() {
       const c = map.getCenter();
+      const tiers = groupsAt(map.getZoom())[0];
       const rows = await loadCell(Math.floor(c.lat), Math.floor(c.lng));
-      return [...new Set(rows.filter((m) => c.lng >= m.w && c.lng <= m.e && c.lat >= m.s && c.lat <= m.n).map((m) => m.year))].sort((a, b) => a - b);
+      return [...new Set(rows.filter((m) => tiers.includes(m.tier) && c.lng >= m.w && c.lng <= m.e && c.lat >= m.s && c.lat <= m.n).map((m) => m.year))].sort((a, b) => a - b);
     }
 
     function addLayer(id, entry) {

@@ -35,14 +35,14 @@
   <section id="layers" class="panel layers" hidden aria-label="Map style">
     <h2>Map style</h2>
     <div id="styleList" class="style-list" role="radiogroup" aria-label="Map style"></div>
-    <h2 class="sub">Scanned old maps</h2>
-    <div id="scanList" class="scan-list" role="radiogroup" aria-label="Scanned old map"></div>
+    <h2 class="sub">Old maps and photos</h2>
+    <div id="scanList" class="scan-list" role="radiogroup" aria-label="Old maps and photos"></div>
     <label class="overlay-row" for="scanOpacity">
-      <span>Scan strength</span>
+      <span>Strength</span>
       <output id="scanOut" for="scanOpacity">90%</output>
     </label>
     <input id="scanOpacity" type="range" min="10" max="100" step="5" value="90">
-    <p class="help">Scans of printed maps: USGS topographic maps for the United States, and the National Library of Scotland’s maps for Great Britain.</p>
+    <p class="help">Old maps and photos: USGS topographic maps for the United States, New Jersey aerial photos from 1930 on, and the National Library of Scotland’s maps for Great Britain.</p>
 
     <h2 class="sub">Compare with today</h2>
     <label class="overlay-row" for="todayOpacity">
@@ -100,6 +100,7 @@
   <script src="lib/proj4.js"></script>
   <script src="overlays.js"></script>
   <script src="usgs.js"></script>
+  <script src="njaerial.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

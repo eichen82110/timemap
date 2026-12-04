@@ -61,7 +61,7 @@
   if (!STYLES.some((s) => s.id === styleId)) styleId = 'historical';
   let todayLevel = store.get('today', 0);
   let scanMode = store.get('scan', 'auto'); // 'auto' (match the date), 'off', or a scan id
-  if (!['auto', 'off', 'usgs'].includes(scanMode) && !SCANS.some((s) => s.id === scanMode)) scanMode = 'auto';
+  if (!['auto', 'off', 'usgs', 'nj-aerial'].includes(scanMode) && !SCANS.some((s) => s.id === scanMode)) scanMode = 'auto';
   let scanLevel = store.get('scanOpacity', 90);
   let shownScan = null; // the scan currently on the map
   let styleReady = false; // true between a style's load and the next style switch
@@ -107,7 +107,7 @@
     }
   }
 
-  // ---------- Scanned historical maps ----------
+  // ---------- Old maps and photos (scanned maps, aerial photos) ----------
   const scanList = $('scanList'), scanNote = $('scanNote'), scanOpacity = $('scanOpacity'), scanOut = $('scanOut');
   // A scan "covers" the view if it has a real tile under the centre of the map. Coverage
   // areas aren't rectangles (England-only series stop at the border), so we ask for the
@@ -165,6 +165,11 @@
   });
   let usgsPlan = null; // the USGS sheets currently chosen
 
+  // New Jersey aerial photographs (NJ Office of GIS): one entry in the list, a photo year on the map.
+  const NJ_ENTRY = { id: 'nj-aerial', name: 'NJ aerial photos', area: 'New Jersey', from: 1930, to: 2017 };
+  const nj = createNJAerial(map);
+  let njPhoto = null; // the photo year currently chosen
+
   // Wait a moment before choosing scans: a shared link moves the map and then sets the
   // date, and the play button changes the year several times a second.
   let scanTimer = 0;
@@ -174,25 +179,46 @@
     if (!styleReady) return;
     const token = ++scanToken;
     const year = yearOf(date);
-    const [nls, usgsAny, usgsYears] = await Promise.all([scansHere(), usgs.plan(year, false), usgs.yearsAt()]);
+    const njAll = nj.here();
+    const njSoon = Promise.race([njAll, new Promise((r) => setTimeout(() => r(null), 1500))]);
+    let [nls, usgsAny, usgsYears, njHere] = await Promise.all([scansHere(), usgs.plan(year, false), usgs.yearsAt(), njSoon]);
     if (token !== scanToken || !styleReady) return; // the map moved or restyled meanwhile
-    lastHere = usgsAny ? [...nls, USGS_ENTRY] : nls;
-    renderEras([...new Set([...usgsYears, ...nls.map((s) => s.from)])].sort((a, b) => a - b));
-    let want = null, plan = null;
-    if (scanMode === 'auto') {
-      want = pickScan(nls, year);
-      if (!want && usgsAny) { plan = await usgs.plan(year, true); if (plan) want = USGS_ENTRY; }
+    if (!njHere) {
+      // The NJ photo server is slow: go on with what it has already answered, and choose again once it replies
+      njHere = nj.hereNow();
+      njAll.then(() => { if (token === scanToken && styleReady) scheduleScan(); });
+    }
+    lastHere = [...nls, ...(usgsAny ? [USGS_ENTRY] : []), ...(njHere.length ? [NJ_ENTRY] : [])];
+    renderEras([...new Set([...usgsYears, ...nls.map((s) => s.from), ...njHere.map((p) => p.year)])].sort((a, b) => a - b));
+    let want = null, plan = null, photo = null;
+    if (scanMode === 'auto' && year < THIS_YEAR) { // this year (or later) means the map as it is now
+      // The source closest in time wins; on a tie an aerial photo, then a USGS map, then an NLS scan.
+      const cands = [];
+      const nlsPick = pickScan(nls, year);
+      if (nlsPick) cands.push({ entry: nlsPick, gap: year < nlsPick.from ? nlsPick.from - year : year > nlsPick.to ? year - nlsPick.to : 0, rank: 2 });
+      const strictPlan = usgsAny ? await usgs.plan(year, true) : null;
+      if (strictPlan) cands.push({ entry: USGS_ENTRY, gap: Math.abs(strictPlan.center.year - year), rank: 1, plan: strictPlan });
+      const ph = nj.pick(njHere, year, true);
+      if (ph) cands.push({ entry: NJ_ENTRY, gap: nj.gap(ph, year), rank: 0, photo: ph });
+      cands.sort((a, b) => a.gap - b.gap || a.rank - b.rank);
+      if (cands[0]) ({ entry: want, plan = null, photo = null } = cands[0]);
     } else if (scanMode === 'usgs') {
       plan = usgsAny; if (plan) want = USGS_ENTRY;
-    } else if (scanMode !== 'off') want = nls.find((s) => s.id === scanMode) || null;
+    } else if (scanMode === 'nj-aerial') {
+      photo = nj.pick(njHere, year, false); if (photo) want = NJ_ENTRY;
+    } else if (scanMode !== 'off' && scanMode !== 'auto') want = nls.find((s) => s.id === scanMode) || null;
     if (token !== scanToken || !styleReady) return;
-    if (shownScan && shownScan !== want && shownScan !== USGS_ENTRY) removeScan(shownScan);
+    const isNLS = (e) => e && e !== USGS_ENTRY && e !== NJ_ENTRY;
+    if (isNLS(shownScan) && shownScan !== want) removeScan(shownScan);
     if (want !== USGS_ENTRY) usgs.clear();
-    if (want && want !== USGS_ENTRY) addScan(want);
+    if (want !== NJ_ENTRY) nj.clear();
+    if (isNLS(want)) addScan(want);
     shownScan = want;
     usgsPlan = plan;
+    njPhoto = photo;
     renderScans();
     if (plan) usgs.show(plan);
+    if (photo) nj.show(photo);
   }
   const yrs = (s) => (s.from === s.to ? String(s.from) : `${s.from}–${s.to}`);
   function shownLabel() {
@@ -201,23 +227,24 @@
       const c = usgsPlan.center;
       return `${c.year} USGS map: ${c.name} (1:${c.scale.toLocaleString('en-US')})`;
     }
+    if (shownScan === NJ_ENTRY && njPhoto) return `${njPhoto.label} NJ aerial photo${njPhoto.note ? ` (${njPhoto.note})` : ''}`;
     return `${shownScan.name}, ${yrs(shownScan)}`;
   }
   function renderScans(here = lastHere) {
     const opt = (val, label, sub) => `<button type="button" class="scan-opt" role="radio" data-v="${esc(val)}" aria-checked="${scanMode === val}"><span>${label}</span><small>${sub}</small></button>`;
-    const autoSub = scanMode === 'auto' ? (shownScan ? `Showing ${esc(shownLabel())}` : 'None near this date here') : 'Picks the scan closest to your date';
+    const autoSub = scanMode === 'auto' ? (shownScan ? `Showing ${esc(shownLabel())}` : 'None near this date here') : 'Picks the map or photo closest to your date';
     scanList.innerHTML = opt('auto', 'Match the date', autoSub) + opt('off', 'Off', 'Only the OpenHistoricalMap layers') +
       (here.length
         ? here.slice().sort((a, b) => a.from - b.from).map((s) => opt(s.id, esc(s.name), `${esc(s.area)}, <span class="yrs">${yrs(s)}</span>`)).join('')
-        : '<p class="scan-empty">No scans cover this view yet.</p>');
+        : '<p class="scan-empty">No old maps or photos cover this view yet.</p>');
     scanOpacity.value = scanLevel;
     scanOut.textContent = scanLevel + '%';
     scanOpacity.style.setProperty('--p', ((scanLevel - 10) / 90) * 100 + '%');
     scanNote.hidden = !shownScan;
     if (shownScan) {
-      const label = usgsLoading && shownScan === USGS_ENTRY ? 'Loading USGS map…' : (shownScan === USGS_ENTRY ? '' : 'Scan: ') + shownLabel();
+      const label = usgsLoading && shownScan === USGS_ENTRY ? 'Loading USGS map…' : (shownScan === USGS_ENTRY || shownScan === NJ_ENTRY ? '' : 'Scan: ') + shownLabel();
       scanNote.textContent = label;
-      scanNote.setAttribute('aria-label', `${label}. Change scanned map`);
+      scanNote.setAttribute('aria-label', `${label}. Change old map or photo`);
     }
   }
   scanList.addEventListener('click', (e) => {
@@ -226,11 +253,13 @@
   });
   scanOpacity.addEventListener('input', () => {
     scanLevel = +scanOpacity.value; store.set('scanOpacity', scanLevel);
-    if (shownScan && shownScan !== USGS_ENTRY) for (const id of scanLayerIds(shownScan)) if (map.getLayer(id)) map.setPaintProperty(id, 'raster-opacity', scanLevel / 100);
+    if (shownScan && shownScan !== USGS_ENTRY && shownScan !== NJ_ENTRY) for (const id of scanLayerIds(shownScan)) if (map.getLayer(id)) map.setPaintProperty(id, 'raster-opacity', scanLevel / 100);
     usgs.setOpacity(scanLevel / 100);
+    nj.setOpacity(scanLevel / 100);
     renderScans();
   });
   usgs.setOpacity(scanLevel / 100);
+  nj.setOpacity(scanLevel / 100);
   scanNote.addEventListener('click', () => toggleLayers(true));
   // Padding changes (the time sheet resizing) also fire moveend; they don't change the place.
   map.on('moveend', (e) => { if (!e.fromPadding) scheduleScan(); });
@@ -241,6 +270,7 @@
     addTodayOverlay();
     shownScan = null; // a new style has no scan layers yet
     usgs.restore();
+    nj.restore();
     styleReady = true;
     updateScan();
   });
@@ -281,11 +311,11 @@
     setDate(String(y));
   }
 
-  // The chips show the years that have scanned maps under the map's centre, when there are
+  // The chips show the years that have old maps or photos under the map's centre, when there are
   // any (so you can jump straight to them), and a general list of dates otherwise.
   let erasKey = '';
   function renderEras(mapYears = []) {
-    const list = mapYears.length ? mapYears.slice(-24) : ERAS;
+    const list = mapYears.length ? mapYears.slice(-40) : ERAS;
     const key = (mapYears.length ? 'maps:' : 'eras:') + list.join();
     if (key === erasKey) return;
     erasKey = key;
